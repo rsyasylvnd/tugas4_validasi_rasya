@@ -4,6 +4,7 @@ class MataKuliah {
   final String namaMk;
   final int sks;
   final int semester;
+  final String dosenPengampu;
 
   const MataKuliah({
     required this.id,
@@ -11,6 +12,7 @@ class MataKuliah {
     required this.namaMk,
     required this.sks,
     required this.semester,
+    this.dosenPengampu = '',
   });
 
   MataKuliah copyWith({
@@ -19,6 +21,7 @@ class MataKuliah {
     String? namaMk,
     int? sks,
     int? semester,
+    String? dosenPengampu,
   }) {
     return MataKuliah(
       id: id ?? this.id,
@@ -26,6 +29,7 @@ class MataKuliah {
       namaMk: namaMk ?? this.namaMk,
       sks: sks ?? this.sks,
       semester: semester ?? this.semester,
+      dosenPengampu: dosenPengampu ?? this.dosenPengampu,
     );
   }
 
@@ -36,6 +40,7 @@ class MataKuliah {
       namaMk: map['namaMk']?.toString() ?? '',
       sks: int.tryParse(map['sks'].toString()) ?? 2,
       semester: int.tryParse(map['semester'].toString()) ?? 1,
+      dosenPengampu: map['dosenPengampu']?.toString() ?? '',
     );
   }
 
@@ -46,6 +51,7 @@ class MataKuliah {
       'namaMk': namaMk,
       'sks': sks,
       'semester': semester,
+      'dosenPengampu': dosenPengampu,
     };
   }
 }

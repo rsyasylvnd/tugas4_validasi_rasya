@@ -5,6 +5,7 @@ class Mahasiswa {
   final String prodi;
   final int semester;
   final String email;
+  final double ipk;
 
   const Mahasiswa({
     required this.id,
@@ -13,6 +14,7 @@ class Mahasiswa {
     required this.prodi,
     required this.semester,
     required this.email,
+    this.ipk = 0.0,
   });
 
   Mahasiswa copyWith({
@@ -22,6 +24,7 @@ class Mahasiswa {
     String? prodi,
     int? semester,
     String? email,
+    double? ipk,
   }) {
     return Mahasiswa(
       id: id ?? this.id,
@@ -30,6 +33,7 @@ class Mahasiswa {
       prodi: prodi ?? this.prodi,
       semester: semester ?? this.semester,
       email: email ?? this.email,
+      ipk: ipk ?? this.ipk,
     );
   }
 
@@ -41,6 +45,7 @@ class Mahasiswa {
       prodi: map['prodi']?.toString() ?? 'Sistem Informasi',
       semester: int.tryParse(map['semester'].toString()) ?? 1,
       email: map['email']?.toString() ?? '',
+      ipk: double.tryParse(map['ipk'].toString()) ?? 0.0,
     );
   }
 
@@ -52,6 +57,7 @@ class Mahasiswa {
       'prodi': prodi,
       'semester': semester,
       'email': email,
+      'ipk': ipk,
     };
   }
 }

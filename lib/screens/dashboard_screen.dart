@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import '../models/mahasiswa.dart';
 import '../models/mata_kuliah.dart';
 import '../services/akademik_service.dart';
+import '../services/database_helper.dart';
 import '../widgets/kartu_mahasiswa.dart';
-import 'form_mahasiswa.dart';
+import 'detail_mahasiswa_screen.dart';
+import 'form_mahasiswa_screen.dart';
+import 'form_mata_kuliah_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -12,70 +15,100 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen>
-    with SingleTickerProviderStateMixin {
-  late List<Mahasiswa> _daftarMahasiswa;
-  late List<MataKuliah> _daftarMataKuliah;
-  late TabController _tabController;
+class _DashboardScreenState extends State<DashboardScreen> {
+  int _tabAktif = 0;
+  bool _isLoading = true;
+  String _kataKunci = '';
+
+  List<Mahasiswa> _daftarMahasiswa = [];
+  List<MataKuliah> _daftarMataKuliah = [];
+
+  final _db = DatabaseHelper.instance;
 
   @override
   void initState() {
     super.initState();
-    _daftarMahasiswa = AkademikService.ambilDataAwalMahasiswa();
-    _daftarMataKuliah = AkademikService.ambilDataAwalMataKuliah();
-    _tabController = TabController(length: 2, vsync: this);
-    _tabController.addListener(() {
-      if (mounted) setState(() {});
-    });
+    _muatSemuaData();
   }
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
+  Future<void> _muatSemuaData() async {
+    setState(() => _isLoading = true);
+
+    try {
+      var mhsList = await _db.getAllMahasiswa();
+      var mkList = await _db.getAllMataKuliah();
+
+      if (mhsList.isEmpty && mkList.isEmpty) {
+        for (final m in AkademikService.ambilDataAwalMahasiswa()) {
+          await _db.insertMahasiswa(m);
+        }
+
+        for (final mk in AkademikService.ambilDataAwalMataKuliah()) {
+          await _db.insertMataKuliah(mk);
+        }
+
+        mhsList = await _db.getAllMahasiswa();
+        mkList = await _db.getAllMataKuliah();
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _daftarMahasiswa = mhsList;
+        _daftarMataKuliah = mkList;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() => _isLoading = false);
+      _tampilkanPesan('Gagal memuat database: $e', isError: true);
+    }
   }
 
-  // CREATE dan UPDATE Mahasiswa
+  void _tampilkanPesan(String pesan, {bool isError = false}) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(pesan),
+        backgroundColor: isError ? Colors.red.shade700 : null,
+      ),
+    );
+  }
+
   Future<void> _bukaFormMahasiswa({Mahasiswa? mhsEdit}) async {
     final hasil = await Navigator.push<Mahasiswa>(
       context,
       MaterialPageRoute(
-        builder: (context) => FormMahasiswaScreen(mahasiswaEdit: mhsEdit),
+        builder: (_) => FormMahasiswaScreen(mahasiswaEdit: mhsEdit),
       ),
     );
 
-    if (!mounted) return;
+    if (hasil == null) return;
 
-    if (hasil != null) {
-      setState(() {
-        if (mhsEdit == null) {
-          _daftarMahasiswa.add(hasil);
-        } else {
-          final idx = _daftarMahasiswa.indexWhere((m) => m.id == hasil.id);
-          if (idx != -1) _daftarMahasiswa[idx] = hasil;
-        }
-      });
+    try {
+      if (mhsEdit == null) {
+        await _db.insertMahasiswa(hasil);
+        _tampilkanPesan('Mahasiswa ${hasil.nama} tersimpan ke SQLite');
+      } else {
+        await _db.updateMahasiswa(hasil);
+        _tampilkanPesan('Data ${hasil.nama} berhasil diperbarui');
+      }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            mhsEdit == null
-                ? '${hasil.nama} berhasil ditambahkan.'
-                : '${hasil.nama} berhasil diperbarui.',
-          ),
-        ),
-      );
+      await _muatSemuaData();
+    } catch (e) {
+      _tampilkanPesan('Operasi gagal: $e', isError: true);
     }
   }
 
-  // DELETE Mahasiswa
-  Future<void> _konfirmasiHapusMahasiswa(Mahasiswa mhs) async {
-    final yakin = await showDialog<bool>(
+  Future<void> _hapusMahasiswa(Mahasiswa mhs) async {
+    final konfirmasi = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Hapus Mahasiswa?'),
+        title: const Text('Hapus Data Permanen'),
         content: Text(
-          'Yakin ingin menghapus "${mhs.nama}" (NIM: ${mhs.nim})?',
+          'Yakin ingin menghapus ${mhs.nama} dari database lokal?',
         ),
         actions: [
           TextButton(
@@ -91,67 +124,50 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
     );
 
-    if (!mounted) return;
-
-    if (yakin == true) {
-      setState(() {
-        _daftarMahasiswa.removeWhere((item) => item.id == mhs.id);
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${mhs.nama} berhasil dihapus.')),
-      );
+    if (konfirmasi == true) {
+      try {
+        await _db.deleteMahasiswa(mhs.id);
+        await _muatSemuaData();
+        _tampilkanPesan('${mhs.nama} dihapus dari database');
+      } catch (e) {
+        _tampilkanPesan('Gagal menghapus: $e', isError: true);
+      }
     }
   }
 
-  // Detail Mahasiswa
-  void _lihatDetailMahasiswa(Mahasiswa mhs) {
-    Navigator.push(
+  Future<void> _bukaFormMataKuliah({MataKuliah? mkEdit}) async {
+    final hasil = await Navigator.push<MataKuliah>(
       context,
       MaterialPageRoute(
-        builder: (context) => DetailMahasiswaScreen(mahasiswa: mhs),
+        builder: (_) => FormMataKuliahScreen(mataKuliahEdit: mkEdit),
       ),
     );
-  }
 
-  // Form Mata Kuliah (CREATE dan UPDATE)
-  Future<void> _bukaFormMataKuliah({MataKuliah? mkEdit}) async {
-    final hasil = await showDialog<MataKuliah>(
-      context: context,
-      builder: (ctx) => FormMataKuliahDialog(mkEdit: mkEdit),
-    );
+    if (hasil == null) return;
 
-    if (!mounted) return;
+    try {
+      if (mkEdit == null) {
+        await _db.insertMataKuliah(hasil);
+        _tampilkanPesan(
+          'Mata kuliah ${hasil.namaMk} tersimpan ke SQLite',
+        );
+      } else {
+        await _db.updateMataKuliah(hasil);
+        _tampilkanPesan('Mata kuliah ${hasil.namaMk} diperbarui');
+      }
 
-    if (hasil != null) {
-      setState(() {
-        if (mkEdit == null) {
-          _daftarMataKuliah.add(hasil);
-        } else {
-          final idx = _daftarMataKuliah.indexWhere((m) => m.id == hasil.id);
-          if (idx != -1) _daftarMataKuliah[idx] = hasil;
-        }
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            mkEdit == null
-                ? '${hasil.namaMk} berhasil ditambahkan.'
-                : '${hasil.namaMk} berhasil diperbarui.',
-          ),
-        ),
-      );
+      await _muatSemuaData();
+    } catch (e) {
+      _tampilkanPesan('Operasi gagal: $e', isError: true);
     }
   }
 
-  // DELETE Mata Kuliah
-  Future<void> _konfirmasiHapusMataKuliah(MataKuliah mk) async {
-    final yakin = await showDialog<bool>(
+  Future<void> _hapusMataKuliah(MataKuliah mk) async {
+    final konfirmasi = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Hapus Mata Kuliah?'),
-        content: Text('Yakin ingin menghapus "${mk.namaMk}"?'),
+        title: const Text('Hapus Mata Kuliah'),
+        content: Text('Hapus ${mk.namaMk} (${mk.kode}) dari SQLite?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -166,69 +182,168 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
     );
 
-    if (!mounted) return;
-
-    if (yakin == true) {
-      setState(() {
-        _daftarMataKuliah.removeWhere((item) => item.id == mk.id);
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${mk.namaMk} berhasil dihapus.')),
-      );
+    if (konfirmasi == true) {
+      try {
+        await _db.deleteMataKuliah(mk.id);
+        await _muatSemuaData();
+        _tampilkanPesan('${mk.namaMk} dihapus dari database');
+      } catch (e) {
+        _tampilkanPesan('Gagal menghapus: $e', isError: true);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final warna = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Dashboard Akademik'),
-        bottom: TabBar(
-          controller: _tabController,
-          tabs: const [
-            Tab(icon: Icon(Icons.people), text: 'Mahasiswa'),
-            Tab(icon: Icon(Icons.book), text: 'Mata Kuliah'),
-          ],
-        ),
+        title: const Text('Akademik SQLite'),
+        backgroundColor: warna.primaryContainer,
+        actions: [
+          IconButton(
+            tooltip: 'Muat Ulang Database',
+            icon: const Icon(Icons.refresh),
+            onPressed: _muatSemuaData,
+          ),
+        ],
       ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          // Tab Mahasiswa
-          _daftarMahasiswa.isEmpty
-              ? const Center(child: Text('Belum ada data mahasiswa'))
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _tabAktif == 0
+            ? _bukaFormMahasiswa()
+            : _bukaFormMataKuliah(),
+        icon: const Icon(Icons.add),
+        label: Text(_tabAktif == 0 ? 'Mahasiswa' : 'Mata Kuliah'),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabAktif,
+        onDestinationSelected: (idx) {
+          setState(() => _tabAktif = idx);
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.people_outline),
+            selectedIcon: Icon(Icons.people),
+            label: 'Mahasiswa',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.menu_book_outlined),
+            selectedIcon: Icon(Icons.menu_book),
+            label: 'Mata Kuliah',
+          ),
+        ],
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _tabAktif == 0
+              ? _bangunTabMahasiswa()
+              : _bangunTabMataKuliah(),
+    );
+  }
+
+  Widget _bangunTabMahasiswa() {
+    final hasilFilter = _daftarMahasiswa.where((m) {
+      final q = _kataKunci.toLowerCase();
+      return m.nama.toLowerCase().contains(q) || m.nim.contains(q);
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: TextField(
+            decoration: const InputDecoration(
+              hintText: 'Cari nama atau NIM di SQLite...',
+              prefixIcon: Icon(Icons.search),
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (val) => setState(() => _kataKunci = val),
+          ),
+        ),
+        Expanded(
+          child: hasilFilter.isEmpty
+              ? const Center(
+                  child: Text('Belum ada data mahasiswa di database.'),
+                )
               : ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: _daftarMahasiswa.length,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+                  itemCount: hasilFilter.length,
                   itemBuilder: (context, index) {
-                    final mhs = _daftarMahasiswa[index];
+                    final mhs = hasilFilter[index];
+
                     return KartuMahasiswa(
                       mahasiswa: mhs,
-                      onTap: () => _lihatDetailMahasiswa(mhs),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => DetailMahasiswaScreen(
+                              mahasiswa: mhs,
+                              onEdit: () =>
+                                  _bukaFormMahasiswa(mhsEdit: mhs),
+                              onDelete: () => _hapusMahasiswa(mhs),
+                            ),
+                          ),
+                        );
+                      },
                       onEdit: () => _bukaFormMahasiswa(mhsEdit: mhs),
-                      onDelete: () => _konfirmasiHapusMahasiswa(mhs),
+                      onDelete: () => _hapusMahasiswa(mhs),
                     );
                   },
                 ),
+        ),
+      ],
+    );
+  }
 
-          // Tab Mata Kuliah
-          _daftarMataKuliah.isEmpty
-              ? const Center(child: Text('Belum ada data mata kuliah'))
+  Widget _bangunTabMataKuliah() {
+    final totalSks = _daftarMataKuliah.fold(
+      0,
+      (sum, mk) => sum + mk.sks,
+    );
+
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.secondaryContainer,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            'Tersimpan: ${_daftarMataKuliah.length} Mata Kuliah • Total $totalSks SKS',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        Expanded(
+          child: _daftarMataKuliah.isEmpty
+              ? const Center(
+                  child: Text('Belum ada data mata kuliah.'),
+                )
               : ListView.builder(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
                   itemCount: _daftarMataKuliah.length,
                   itemBuilder: (context, index) {
                     final mk = _daftarMataKuliah[index];
+
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
                       child: ListTile(
                         leading: CircleAvatar(
-                          child: Text(mk.sks.toString()),
+                          child: Text('${mk.sks}'),
                         ),
-                        title: Text(mk.namaMk),
+                        title: Text(
+                          '${mk.kode} - ${mk.namaMk}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         subtitle: Text(
-                          '${mk.kode} • ${mk.sks} SKS • Semester ${mk.semester}',
+                          'Sem. ${mk.semester} • Dosen: ${mk.dosenPengampu}',
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -238,15 +353,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 Icons.edit_outlined,
                                 color: Colors.teal,
                               ),
-                              onPressed: () => _bukaFormMataKuliah(mkEdit: mk),
+                              onPressed: () =>
+                                  _bukaFormMataKuliah(mkEdit: mk),
                             ),
                             IconButton(
                               icon: const Icon(
                                 Icons.delete_outline,
                                 color: Colors.red,
                               ),
-                              onPressed: () =>
-                                  _konfirmasiHapusMataKuliah(mk),
+                              onPressed: () => _hapusMataKuliah(mk),
                             ),
                           ],
                         ),
@@ -254,187 +369,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                     );
                   },
                 ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          if (_tabController.index == 0) {
-            _bukaFormMahasiswa();
-          } else {
-            _bukaFormMataKuliah();
-          }
-        },
-        icon: const Icon(Icons.add),
-        label: Text(
-          _tabController.index == 0 ? 'Tambah Mahasiswa' : 'Tambah MK',
-        ),
-      ),
-    );
-  }
-}
-
-// Dialog Form Mata Kuliah
-class FormMataKuliahDialog extends StatefulWidget {
-  final MataKuliah? mkEdit;
-
-  const FormMataKuliahDialog({super.key, this.mkEdit});
-
-  @override
-  State<FormMataKuliahDialog> createState() => _FormMataKuliahDialogState();
-}
-
-class _FormMataKuliahDialogState extends State<FormMataKuliahDialog> {
-  late TextEditingController kodeCtrl;
-  late TextEditingController namaCtrl;
-  late TextEditingController sksCtrl;
-  late TextEditingController semCtrl;
-
-  final formKey = GlobalKey<FormState>();
-
-  @override
-  void initState() {
-    super.initState();
-    kodeCtrl = TextEditingController(text: widget.mkEdit?.kode ?? '');
-    namaCtrl = TextEditingController(text: widget.mkEdit?.namaMk ?? '');
-    sksCtrl = TextEditingController(text: widget.mkEdit?.sks.toString() ?? '');
-    semCtrl = TextEditingController(
-      text: widget.mkEdit?.semester.toString() ?? '',
-    );
-  }
-
-  @override
-  void dispose() {
-    kodeCtrl.dispose();
-    namaCtrl.dispose();
-    sksCtrl.dispose();
-    semCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(
-        widget.mkEdit == null ? 'Tambah Mata Kuliah' : 'Edit Mata Kuliah',
-      ),
-      content: Form(
-        key: formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: kodeCtrl,
-                decoration: const InputDecoration(labelText: 'Kode MK'),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? 'Kode wajib diisi' : null,
-              ),
-              TextFormField(
-                controller: namaCtrl,
-                decoration: const InputDecoration(labelText: 'Nama MK'),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? 'Nama wajib diisi' : null,
-              ),
-              TextFormField(
-                controller: sksCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'SKS'),
-                validator: (v) {
-                  final n = int.tryParse(v ?? '');
-                  if (n == null || n < 1 || n > 6) {
-                    return 'SKS harus 1 sampai 6';
-                  }
-                  return null;
-                },
-              ),
-              TextFormField(
-                controller: semCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Semester'),
-                validator: (v) {
-                  final n = int.tryParse(v ?? '');
-                  if (n == null || n < 1 || n > 14) {
-                    return 'Semester harus 1 sampai 14';
-                  }
-                  return null;
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Batal'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (formKey.currentState!.validate()) {
-              final mk = MataKuliah(
-                id: widget.mkEdit?.id ??
-                    'MK${DateTime.now().millisecondsSinceEpoch}',
-                kode: kodeCtrl.text.trim(),
-                namaMk: namaCtrl.text.trim(),
-                sks: int.parse(sksCtrl.text.trim()),
-                semester: int.parse(semCtrl.text.trim()),
-              );
-              Navigator.pop(context, mk);
-            }
-          },
-          child: const Text('Simpan'),
         ),
       ],
-    );
-  }
-}
-
-// Halaman Detail Mahasiswa
-class DetailMahasiswaScreen extends StatelessWidget {
-  final Mahasiswa mahasiswa;
-
-  const DetailMahasiswaScreen({super.key, required this.mahasiswa});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Detail Mahasiswa')),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              mahasiswa.nama,
-              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 16),
-            _info('NIM', mahasiswa.nim),
-            _info('Program Studi', mahasiswa.prodi),
-            _info('Semester', mahasiswa.semester.toString()),
-            _info('Email', mahasiswa.email),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _info(String label, String nilai) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 120,
-            child: Text(
-              label,
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-          const Text(': '),
-          Expanded(child: Text(nilai)),
-        ],
-      ),
     );
   }
 }
